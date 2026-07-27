@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ratelimit — Report</title>
+<style>
+  :root {
+    --ink: #17191e;
+    --ink2: #4b5058;
+    --muted: #7c8087;
+    --paper: #ffffff;
+    --panel: #f4f3ef;
+    --hair: #d8d6d1;
+    --accent: #b5411f;   /* rust — the "over the limit" color */
+    --blue: #3d6fa5;     /* within-limit / primary data color */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #e9e8e5; }
+  body {
+    font-family: Georgia, 'Times New Roman', serif;
+    color: var(--ink);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .page {
+    width: 210mm; height: 297mm; overflow: hidden;
+    margin: 0 auto; padding: 13mm 15mm 11mm;
+    background: var(--paper);
+    display: flex; flex-direction: column;
+  }
+  .page + .page { page-break-before: always; }
+  @media print {
+    @page { size: A4; margin: 0; }
+    html, body { background: #fff; }
+    .page { margin: 0; }
+  }
+
+  /* type system */
+  h1, h2, .eyebrow, .cap, .masthead, .figtitle, th, .legend, .diagram, .foot {
+    font-family: 'Avenir Next', Avenir, 'Helvetica Neue', Helvetica, sans-serif;
+  }
+  code, .mono, td.num { font-family: Menlo, Consolas, monospace; }
+
+  .masthead { border-bottom: 3px solid var(--ink); padding-bottom: 9px; }
+  .mast-top { display: flex; justify-content: space-between; align-items: baseline; }
+  .mast-kicker {
+    font-size: 8.5pt; font-weight: 600; letter-spacing: 1.6px;
+    text-transform: uppercase; color: var(--accent);
+  }
+  .mast-meta { font-size: 8.5pt; color: var(--ink2); font-weight: 500; }
+  h1 { font-size: 25pt; font-weight: 700; letter-spacing: -.4px; margin: 5px 0 3px; text-wrap: balance; }
+  .subtitle { font-size: 10.5pt; color: var(--ink2); font-weight: 500; margin: 0 0 2px; }
+
+  .lede {
+    font-style: italic; font-size: 10.2pt; line-height: 1.55; color: var(--ink2);
+    margin: 12px 0 6px; max-width: 94%;
+  }
+  .lede b { color: var(--ink); }
+
+  h2 {
+    font-size: 11pt; font-weight: 700; letter-spacing: .2px;
+    margin: 16px 0 6px; display: flex; align-items: baseline; gap: 8px;
+  }
+  h2 .no {
+    color: var(--accent); font-size: 9pt; font-weight: 600;
+    letter-spacing: 1px;
+  }
+  p { font-size: 9.3pt; line-height: 1.45; margin: 0 0 6px; }
+  b { font-weight: 700; }
+  code {
+    font-size: 8.3pt; background: var(--panel); padding: 0 3px; border-radius: 2px;
+  }
+
+  .two-col { display: flex; gap: 22px; }
+  .two-col > div { flex: 1; min-width: 0; }
+
+  /* architecture diagram */
+  .diagram { margin: 6px 0 2px; font-size: 8pt; }
+  .diag-row { display: flex; align-items: center; justify-content: center; gap: 10px; }
+  .dbox {
+    border: 1.5px solid var(--ink); padding: 5px 9px; text-align: center;
+    font-weight: 600; background: var(--paper); border-radius: 3px;
+    line-height: 1.25;
+  }
+  .dbox small { display: block; font-weight: 500; color: var(--muted); font-size: 6.8pt; }
+  .dbox.kv { background: var(--panel); border-width: 2px; padding: 8px 12px; }
+  .dstack { display: flex; flex-direction: column; gap: 5px; }
+  .arrow { color: var(--muted); font-size: 9pt; text-align: center; line-height: 1.2; }
+  .arrow small { display: block; font-size: 6.6pt; letter-spacing: .3px; }
+
+  /* tables */
+  table { border-collapse: collapse; width: 100%; margin: 3px 0 4px; }
+  th {
+    font-size: 7.6pt; font-weight: 600; text-transform: uppercase; letter-spacing: .6px;
+    color: var(--ink2); text-align: left; padding: 3px 8px 3px 0;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  td {
+    font-size: 8.6pt; padding: 3.5px 8px 3.5px 0; vertical-align: top;
+    border-bottom: 1px solid var(--hair); line-height: 1.35;
+  }
+  td.num { font-size: 8.2pt; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  tr:last-child td { border-bottom: none; }
+
+  /* figures / charts */
+  figure { margin: 8px 0 0; background: var(--panel); border-radius: 4px; padding: 10px 12px 9px; }
+  .figtitle { font-size: 9pt; font-weight: 700; margin: 0 0 1px; }
+  .figsub { font-size: 7.8pt; color: var(--ink2); margin: 0 0 8px;
+            font-family: 'Avenir Next', Avenir, 'Helvetica Neue', sans-serif; }
+  .chart { display: flex; flex-direction: column; gap: 6px; position: relative; }
+  .crow { display: flex; align-items: center; gap: 8px; }
+  .clabel {
+    width: 118px; flex: none; font-size: 7.8pt; text-align: right;
+    font-family: 'Avenir Next', Avenir, 'Helvetica Neue', sans-serif; font-weight: 600;
+    color: var(--ink2); line-height: 1.15;
+  }
+  .ctrack { flex: 1; position: relative; height: 13px; }
+  .cbar { position: absolute; top: 0; bottom: 0; border-radius: 0 3px 3px 0; }
+  .cbar.blue { background: var(--blue); left: 0; border-radius: 3px 0 0 3px; }
+  .cbar.blue.only { border-radius: 3px; }
+  .cbar.rust { background: var(--accent); border-radius: 0 3px 3px 0; }
+  .cval {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    font-size: 7.6pt; font-family: Menlo, monospace; color: var(--ink);
+    white-space: nowrap;
+  }
+  .limitline {
+    position: absolute; top: -4px; bottom: -4px; width: 0;
+    border-left: 1.5px dashed var(--ink); opacity: .55;
+  }
+  .limittag {
+    position: absolute; top: -13px; transform: translateX(-50%);
+    font-size: 6.6pt; font-family: 'Avenir Next', Avenir, sans-serif;
+    font-weight: 600; color: var(--ink2); letter-spacing: .4px;
+  }
+  .legend { display: flex; gap: 14px; margin-top: 7px; font-size: 7.2pt; color: var(--ink2); font-weight: 500; }
+  .chip { display: inline-block; width: 9px; height: 9px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+
+  /* code block */
+  pre {
+    background: var(--panel); border-left: 3px solid var(--accent);
+    margin: 4px 0 6px; padding: 7px 10px; border-radius: 0 3px 3px 0;
+    font-family: Menlo, Consolas, monospace; font-size: 7.7pt; line-height: 1.5;
+    overflow: hidden;
+  }
+  pre .c { color: var(--muted); }
+  pre .k { color: var(--accent); font-weight: 700; }
+
+  .callout {
+    background: var(--panel); border-radius: 4px; padding: 8px 11px; margin: 6px 0;
+    font-size: 8.8pt; line-height: 1.4;
+  }
+  .callout .big {
+    font-family: 'Avenir Next', Avenir, sans-serif; font-weight: 700; font-size: 13pt;
+    color: var(--accent); letter-spacing: -.2px;
+  }
+
+  .foot {
+    margin-top: auto; border-top: 1px solid var(--hair); padding-top: 5px;
+    display: flex; justify-content: space-between;
+    font-size: 7.2pt; color: var(--muted); font-weight: 500;
+  }
+</style>
+</head>
+<body>
+
+<!-- ============================ PAGE 1 ============================ -->
+<div class="page">
+  <div class="masthead">
+    <div class="mast-top">
+      <span class="mast-kicker">Project Report · Distributed Systems</span>
+      <span class="mast-meta">Aayush Bansal · Delhi Technological University · July 2026</span>
+    </div>
+    <h1>ratelimit — Distributed Rate Limiting on a Custom KV Engine</h1>
+    <p class="subtitle">Multiple limiter nodes enforcing one global limit through my own RESP2-compatible kvstore — with the coordination race measured first, then eliminated inside the database engine.</p>
+  </div>
+
+  <p class="lede">C++17 and POSIX only, zero external libraries. Three limiter nodes share one limit
+  through <b>kvstore</b>, the Redis-like database I built previously. The naive coordination
+  strategy over-admits a 100-request limit by <b>+487%</b> under concurrent load; moving the
+  read-modify-write into the engine as atomic commands drives over-admission to <b>exactly zero</b>,
+  at <b>118K decisions/sec</b> and <b>257&nbsp;µs p99</b> across the cluster.</p>
+
+  <h2><span class="no">01</span>System</h2>
+  <div class="two-col">
+    <div>
+      <p>Each <b>limiterd</b> node is a thread-per-connection TCP service speaking a one-line
+      protocol (<code>ALLOW alice</code> → <code>ALLOW 4</code> or <code>DENY 1200</code> with a
+      retry-after hint). Every decision is one round trip to kvstore over a hand-written RESP2
+      client — stateless incremental reply parser, pipelining, and timeout-bounded I/O. Nodes hold
+      <b>no durable state</b>: any node can answer for any key, and adding a node is starting a
+      process.</p>
+      <p>Limit keys are policy: per-user, per-IP, or composite, chosen by config. Algorithms are
+      strategies behind one interface — a fifth algorithm is one class plus one factory line.</p>
+      <p>Two interfaces carry the design. <code>IRateLimiter</code> is the strategy seam; the more
+      opinionated call is <code>IStorage</code>, whose core operation is <code>update(key,&nbsp;fn)</code>
+      — an <i>atomic read-modify-write</i>, because every algorithm’s hot path has exactly that
+      shape. Making atomicity the interface’s promise is what sets up the whole distributed story:
+      the in-memory backend keeps the promise with a mutex; the naive network backend silently
+      breaks it.</p>
+    </div>
+    <div>
+      <div class="diagram">
+        <div class="diag-row">
+          <div class="dbox">clients<small>ALLOW user [ip]</small></div>
+          <div class="arrow">⟶<small>TCP, 1 line</small></div>
+          <div class="dstack">
+            <div class="dbox">limiterd 1</div>
+            <div class="dbox">limiterd 2</div>
+            <div class="dbox">limiterd 3</div>
+          </div>
+          <div class="arrow">⟶<small>RESP2</small></div>
+          <div class="dbox kv">kvstore<small>single-threaded epoll<br>⇒ every command atomic</small></div>
+        </div>
+      </div>
+      <table>
+        <tr><th>Algorithm</th><th>State/key</th><th>Boundary behavior</th></tr>
+        <tr><td>Token bucket</td><td class="num">2 ints</td><td>bursts to capacity, then smooth</td></tr>
+        <tr><td>Fixed window</td><td class="num">2 ints</td><td><b>leaks 2×</b> at edges (tested)</td></tr>
+        <tr><td>Sliding log</td><td class="num">O(limit)</td><td>exact — never over-admits</td></tr>
+        <tr><td>Sliding counter</td><td class="num">3 ints</td><td>closes the 2× leak, approx.</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <h2><span class="no">02</span>The race, measured before it was fixed</h2>
+  <p>The obvious distributed backend reads state with <code>GET</code>, computes, and writes back with
+  <code>SET</code>. Between those two round trips another node can read the same stale count — both see
+  99, both admit, both write 100, and one increment vanishes. This is the textbook <b>lost update</b>,
+  and instead of asserting it away, the project reproduces it: 8 limiter instances with private
+  connections hammer one key on a real kvstore, and a test asserts the leak <i>exists</i>. That
+  failing-by-design measurement is kept in the suite permanently as the “before” picture.</p>
+
+  <figure>
+    <p class="figtitle">Admissions against a global limit of 100 — 6,000 requests, 3 limiter processes</p>
+    <p class="figsub">make demo, experiment 1: identical load per backend; dashed line marks the configured limit</p>
+    <div class="chart" style="padding-top: 12px;">
+      <div class="crow">
+        <span class="clabel">kv-naive (GET→SET)</span>
+        <div class="ctrack">
+          <div class="limitline" style="left:17.04%"></div><span class="limittag" style="left:17.04%">limit&nbsp;100</span>
+          <div class="cbar blue" style="width:16.7%"></div>
+          <div class="cbar rust" style="left:17.04%; width:82.96%"></div>
+          <span class="cval" style="right:6px; color:#fff;">587&nbsp;admitted&nbsp;(+487%)</span>
+        </div>
+      </div>
+      <div class="crow">
+        <span class="clabel">kv-incr (INCRBY)</span>
+        <div class="ctrack">
+          <div class="limitline" style="left:17.04%"></div>
+          <div class="cbar blue only" style="width:16.7%"></div>
+          <span class="cval" style="left:18.6%">100 — exact</span>
+        </div>
+      </div>
+      <div class="crow">
+        <span class="clabel">kv-ratelimit (1 cmd)</span>
+        <div class="ctrack">
+          <div class="limitline" style="left:17.04%"></div>
+          <div class="cbar blue only" style="width:16.7%"></div>
+          <span class="cval" style="left:18.6%">100 — exact</span>
+        </div>
+      </div>
+      <div class="legend">
+        <span><span class="chip" style="background:var(--blue)"></span>within the limit</span>
+        <span><span class="chip" style="background:var(--accent)"></span>over-admitted — requests the limit should have refused</span>
+      </div>
+    </div>
+  </figure>
+
+  <p style="margin-top:9px;">The leak scales with <b>concurrency × round-trip time</b>: every
+  RTT-wide gap between a node’s GET and its SET is a window in which any other node’s write is
+  silently erased. That framing rules out every client-side mitigation — retries, jitter, and
+  shorter windows change the leak’s size, never its existence. The only real fix removes the gap
+  itself, which is the subject of §03.</p>
+
+  <div class="foot">
+    <span>ratelimit — project report</span>
+    <span>github.com/aayushbansal0190 · built on kvstore (RESP2, C++17)</span>
+    <span>1 / 2</span>
+  </div>
+</div>
+
+<!-- ============================ PAGE 2 ============================ -->
+<div class="page">
+  <h2 style="margin-top:2px;"><span class="no">03</span>The fix: move atomicity into the engine (kvstore v1.1.0)</h2>
+  <div class="two-col">
+    <div>
+      <p>No locks were added anywhere. kvstore’s event loop is single-threaded, so every command
+      already runs to completion before the next is touched — the engine had atomicity to spare; it
+      just didn’t expose the right commands. Version 1.1.0 adds two.</p>
+      <p><b><code>INCRBY</code></b> (Redis parity): the window id rides in the key —
+      <code>rl:alice:{now/window}</code> — so every node’s increment lands on the same counter and the
+      reply <i>is</i> that caller’s admission number. Overflow is an error, not a wrap; in-place
+      mutation preserves TTL; the AOF logs the normalized <code>SET</code>+<code>PEXPIREAT</code> form.</p>
+      <p><b><code>RATELIMIT</code></b> (the flex): a whole check-and-increment as one first-class
+      engine command — this kvstore’s equivalent of shipping the logic as a Lua script. All time
+      state lives on the <i>server’s</i> clock: the first hit starts the window, the deny path reads
+      the TTL back as retry-after. Nodes never contribute a timestamp, so inter-node clock skew
+      cannot misalign windows.</p>
+    </div>
+    <div>
+      <pre><span class="c"># one round trip, atomic by architecture</span>
+<span class="k">RATELIMIT</span> rl:alice 100 60000
+<span class="c">→ [allowed, remaining, retry_after_ms]</span>
+→ [1, 42, 0]        <span class="c"># admitted</span>
+→ [0, 0, 41090]     <span class="c"># denied, honest hint</span></pre>
+      <div class="callout">
+        Re-running the identical race harness against the atomic paths:
+        <span class="big">+487% → 0</span><br>
+        over-admission, at 8 concurrent limiter instances × 250 requests — and kvstore’s own suite
+        now proves 16 concurrent clients’ INCRs land at <b>exactly 8,000</b> and their RATELIMITs
+        admit <b>exactly 100</b>.
+      </div>
+    </div>
+  </div>
+
+  <h2><span class="no">04</span>Performance</h2>
+  <div class="two-col">
+    <div>
+      <figure style="margin-top:2px;">
+        <p class="figtitle">Sustained decisions per second</p>
+        <p class="figsub">3 limiterd nodes, 12 clients, 30,000 requests</p>
+        <div class="chart">
+          <div class="crow"><span class="clabel">memory (per-node)</span>
+            <div class="ctrack"><div class="cbar blue only" style="width:100%"></div>
+            <span class="cval" style="right:5px; color:#fff;">566K</span></div></div>
+          <div class="crow"><span class="clabel">kv-ratelimit</span>
+            <div class="ctrack"><div class="cbar blue only" style="width:20.8%"></div>
+            <span class="cval" style="left:22.4%">118K</span></div></div>
+          <div class="crow"><span class="clabel">kv-incr</span>
+            <div class="ctrack"><div class="cbar blue only" style="width:19.8%"></div>
+            <span class="cval" style="left:21.4%">112K</span></div></div>
+          <div class="crow"><span class="clabel">kv-naive token_bkt</span>
+            <div class="ctrack"><div class="cbar blue only" style="width:13%"></div>
+            <span class="cval" style="left:14.6%">73K</span></div></div>
+          <div class="crow"><span class="clabel">kv-naive slide_ctr</span>
+            <div class="ctrack"><div class="cbar blue only" style="width:12.2%"></div>
+            <span class="cval" style="left:13.8%">69K</span></div></div>
+        </div>
+      </figure>
+    </div>
+    <div>
+      <table style="margin-top:2px;">
+        <tr><th>Backend</th><th>p50</th><th>p99</th><th>Round trips</th></tr>
+        <tr><td>memory</td><td class="num">7 µs</td><td class="num">76 µs</td><td class="num">0</td></tr>
+        <tr><td>kv-ratelimit</td><td class="num">86 µs</td><td class="num">257 µs</td><td class="num">1</td></tr>
+        <tr><td>kv-incr</td><td class="num">88 µs</td><td class="num">246 µs</td><td class="num">1 (pipelined)</td></tr>
+        <tr><td>kv-naive</td><td class="num">151 µs</td><td class="num">328 µs</td><td class="num">2</td></tr>
+      </table>
+      <p style="margin-top:4px;">The ordering <i>is</i> the architecture: the naive path pays two
+      round trips and is also wrong; the atomic paths pay one; memory pays no network but can only
+      promise a per-node limit. In-container on a laptop — treated as relative figures, not lab
+      records.</p>
+    </div>
+  </div>
+
+  <h2><span class="no">05</span>Failure modes</h2>
+  <p>Outage policy is a decorator around any limiter, so the algorithms stay pure arithmetic.
+  <b>Fail-open</b> (availability first — the limiter must never become the outage) and
+  <b>fail-closed</b> (protection first — right for login-shaped endpoints) are a config flag, because
+  the right answer differs per endpoint. Optionally each node degrades to a <b>local limiter at
+  limit/N</b>, so global admission approximates the limit while kvstore is down. One timeout bounds
+  connect, send, <i>and</i> recv — the connected-but-silent server is the case that hangs people —
+  and a circuit breaker (3 failures → 1&nbsp;s cooldown, lazy reconnect) means a dead backend costs
+  three timeouts total, not one per request. A kvstore restart heals unattended; the suite proves it
+  by killing and restarting a real server around a live limiter.</p>
+
+  <h2><span class="no">06</span>Verification</h2>
+  <p>Everything above is a passing test, not a claim: <b>318 assertions across 8 suites</b> in this
+  repo (RESP2 parser byte-cases, per-algorithm edge suites including fixed window’s 2× boundary leak
+  demonstrated on purpose, 8-thread exactness, the preserved race measurement, the atomic
+  before/after harness, and blackhole-server timeout tests), plus <b>60 new assertions</b> extending
+  kvstore’s 16,000-assertion suite. Integration tests fork the real server binary — never a mock —
+  inside a Linux container, and <code>make demo</code> reproduces every number in this report with
+  one command.</p>
+
+  <div class="foot">
+    <span>ratelimit — project report</span>
+    <span>github.com/aayushbansal0190 · built on kvstore (RESP2, C++17)</span>
+    <span>2 / 2</span>
+  </div>
+</div>
+
+</body>
+</html>
